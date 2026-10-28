@@ -2,3 +2,13 @@
 .env
 __pycache__/
 .pytest_cache/
+
+# Videos and video assets
+videos/
+*.mp4
+*.mov
+*.m4v
+*.webm
+*.mkv
+*.avi
+*.gif
