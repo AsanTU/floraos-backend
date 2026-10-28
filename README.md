@@ -25,5 +25,8 @@ Order → stock → payment/expense → profit → dashboard, from one source of
 ## Multi-tenancy & access
 Every table carries `shop_id`; every query filters by the caller's shop (cross-shop access returns 404). Roles: owner, manager (full), florist (orders, stock, customers), courier (own deliveries only). Writes are recorded in `audit_log`.
 
+## Bot service keys
+A per-shop service key lets the Telegram bot call the API as that shop (the shop comes from the key, never from the request). Mint one: `.venv/bin/python -m scripts.create_bot_key --shop-id 1 --name bot` (plaintext printed once; only its sha256 is stored). Send it as `X-API-Key: fos_...` (or `Authorization: Bearer fos_...`). Keys act as a per-shop service user (`bot-<shop>@telegram.invalid`, role manager, no password login). Revoke with `--revoke <prefix>`. JWT auth is unchanged.
+
 ## Not done yet
 Delivery module, analytics beyond the dashboard, settings, Poster integration, AI assistant, password reset, login rate-limiting, backups, deployment config.

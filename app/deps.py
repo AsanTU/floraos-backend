@@ -1,21 +1,49 @@
-from fastapi import Depends, HTTPException, status
+from datetime import datetime, timedelta, timezone
+
+from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.models import Role, User
-from app.security import decode_token
+from app.models import ApiKey, Role, User
+from app.security import decode_token, hash_api_key, is_api_key
 
 bearer = HTTPBearer(auto_error=False)
 
 MANAGEMENT = (Role.owner, Role.manager)
 FRONT_DESK = (Role.owner, Role.manager, Role.florist)
 
+LAST_USED_THROTTLE = timedelta(minutes=1)
+
+
+def _user_from_api_key(token: str, db: Session) -> User | None:
+    key = db.scalar(select(ApiKey).where(ApiKey.key_hash == hash_api_key(token), ApiKey.revoked_at.is_(None)))
+    if key is None:
+        return None
+    user = db.get(User, key.user_id)
+    if user is None or not user.is_active or user.shop_id != key.shop_id:
+        return None
+    now = datetime.now(timezone.utc)
+    # Throttled: at most one write per minute; rides the request's normal commit.
+    if key.last_used_at is None or now - key.last_used_at > LAST_USED_THROTTLE:
+        key.last_used_at = now
+    return user
+
 
 def current_user(
-    creds: HTTPAuthorizationCredentials | None = Depends(bearer), db: Session = Depends(get_db)
+    creds: HTTPAuthorizationCredentials | None = Depends(bearer),
+    x_api_key: str | None = Header(None, alias="X-API-Key"),
+    db: Session = Depends(get_db),
 ) -> User:
     unauthorized = HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
+    # Service key: X-API-Key header, or a bearer token with the fos_ prefix (JWTs never start with it).
+    token = x_api_key or (creds.credentials if creds and is_api_key(creds.credentials) else None)
+    if token is not None:
+        user = _user_from_api_key(token, db) if is_api_key(token) else None
+        if user is None:
+            raise unauthorized
+        return user
     if creds is None:
         raise unauthorized
     user_id = decode_token(creds.credentials)

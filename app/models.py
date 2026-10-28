@@ -88,6 +88,25 @@ class User(Base):
     __table_args__ = (CheckConstraint("commission_pct >= 0 AND commission_pct <= 100", name="ck_user_commission"),)
 
 
+class ApiKey(Base):
+    """Per-shop service key (bot). Only the sha256 of the token is stored."""
+
+    __tablename__ = "api_keys"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shop_id: Mapped[int] = mapped_column(ForeignKey("shops.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))  # acting service user
+    name: Mapped[str] = mapped_column(String(100))
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    key_prefix: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    shop: Mapped[Shop] = relationship()
+    user: Mapped[User] = relationship()
+
+
 class Customer(Base):
     __tablename__ = "customers"
 
