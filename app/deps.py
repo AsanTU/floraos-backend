@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Depends, Header, Request, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -31,6 +31,32 @@ def _user_from_api_key(token: str, db: Session) -> User | None:
     return user
 
 
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+def _request_api_key_token(creds, x_api_key) -> str | None:
+    return x_api_key or (creds.credentials if creds and is_api_key(creds.credentials) else None)
+
+
+def enforce_key_scope(
+    request: Request,
+    creds: HTTPAuthorizationCredentials | None = Depends(bearer),
+    x_api_key: str | None = Header(None, alias="X-API-Key"),
+    db: Session = Depends(get_db),
+) -> None:
+    """App-wide dependency (registered on FastAPI(...) in main.py, so it covers every route,
+    including public ones like /auth/register and any router added later): a valid `read`-scoped
+    service key may only use safe methods. Unknown/revoked keys fall through to current_user's 401."""
+    if request.method in SAFE_METHODS:
+        return
+    token = _request_api_key_token(creds, x_api_key)
+    if token is None or not is_api_key(token):
+        return
+    scope = db.scalar(select(ApiKey.scope).where(ApiKey.key_hash == hash_api_key(token), ApiKey.revoked_at.is_(None)))
+    if scope is not None and scope != "write":  # fail closed on anything but "write"
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Read-only key")
+
+
 def current_user(
     creds: HTTPAuthorizationCredentials | None = Depends(bearer),
     x_api_key: str | None = Header(None, alias="X-API-Key"),
@@ -38,7 +64,7 @@ def current_user(
 ) -> User:
     unauthorized = HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
     # Service key: X-API-Key header, or a bearer token with the fos_ prefix (JWTs never start with it).
-    token = x_api_key or (creds.credentials if creds and is_api_key(creds.credentials) else None)
+    token = _request_api_key_token(creds, x_api_key)
     if token is not None:
         user = _user_from_api_key(token, db) if is_api_key(token) else None
         if user is None:
