@@ -268,6 +268,7 @@ class OrderOut(ORM):
     payments: list[PaymentOut]
     created_at: datetime
     completed_at: datetime | None
+    external_ref: str | None = None
 
 
 class OrderRow(ORM):

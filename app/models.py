@@ -17,6 +17,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -189,6 +190,10 @@ class Order(Base):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    # Idempotent creation (migration 0004): the validated Idempotency-Key and the `v1:` request hash.
+    # Both NULL for orders created without a key (web panel); both set otherwise (CHECK below).
+    external_ref: Mapped[str | None] = mapped_column(String(128))
+    request_fingerprint: Mapped[str | None] = mapped_column(String(80))
 
     customer: Mapped[Customer | None] = relationship()
     items: Mapped[list["OrderItem"]] = relationship(
@@ -203,6 +208,15 @@ class Order(Base):
     __table_args__ = (
         UniqueConstraint("shop_id", "number", name="uq_order_shop_number"),
         CheckConstraint("delivery_fee >= 0 AND discount >= 0 AND total >= 0", name="ck_order_amounts_nonneg"),
+        CheckConstraint("(external_ref IS NULL) = (request_fingerprint IS NULL)", name="ck_order_ref_fingerprint"),
+        # PARTIAL: ON CONFLICT must repeat the predicate to infer this index (see services/idempotency.py).
+        Index(
+            "uq_order_shop_external_ref",
+            "shop_id",
+            "external_ref",
+            unique=True,
+            postgresql_where=text("external_ref IS NOT NULL"),
+        ),
     )
 
     @property
