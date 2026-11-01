@@ -17,8 +17,8 @@ from app.models import (
     Shop,
     User,
 )
-from app.services import inventory
-from app.services.errors import DomainError, NotFound
+from app.services import idempotency, inventory
+from app.services.errors import DomainError, IdempotencyRetry, NotFound
 
 S = OrderStatus
 TRANSITIONS: dict[OrderStatus, set[OrderStatus]] = {
@@ -113,13 +113,9 @@ def _build_items(db: Session, shop_id: int, raw_items: list[dict]) -> list[Order
     return items
 
 
-def create_order(db: Session, user: User, data: dict) -> Order:
-    _validate_staff(db, user.shop_id, data.get("florist_id"), "Florist")
-    _validate_staff(db, user.shop_id, data.get("courier_id"), "Courier")
-    customer = resolve_customer(db, user.shop_id, data.get("customer_id"), data.get("customer_name"), data.get("customer_phone"))
-    order = Order(
-        shop_id=user.shop_id,
-        number=_next_number(db, user.shop_id),
+def _order_fields(data: dict, customer: Customer | None) -> dict:
+    """Scalar columns of a new order, shared by the legacy path and the claimed-row path."""
+    return dict(
         customer_id=customer.id if customer else None,
         florist_id=data.get("florist_id"),
         courier_id=data.get("courier_id"),
@@ -128,8 +124,20 @@ def create_order(db: Session, user: User, data: dict) -> Order:
         delivery_fee=data.get("delivery_fee") or Decimal("0"),
         discount=data.get("discount") or Decimal("0"),
         notes=data.get("notes"),
+    )
+
+
+def create_order(db: Session, user: User, data: dict) -> Order:
+    """Legacy path (no Idempotency-Key): unchanged behaviour, no dedupe."""
+    _validate_staff(db, user.shop_id, data.get("florist_id"), "Florist")
+    _validate_staff(db, user.shop_id, data.get("courier_id"), "Courier")
+    customer = resolve_customer(db, user.shop_id, data.get("customer_id"), data.get("customer_name"), data.get("customer_phone"))
+    order = Order(
+        shop_id=user.shop_id,
+        number=_next_number(db, user.shop_id),
         created_by=user.id,
         status=S.new,
+        **_order_fields(data, customer),
     )
     order.items = _build_items(db, user.shop_id, data["items"])
     recalc_total(order)
@@ -137,6 +145,49 @@ def create_order(db: Session, user: User, data: dict) -> Order:
     db.flush()
     audit.record(db, user, "order", order.id, "create", {"number": order.number, "total": str(order.total)})
     return order
+
+
+CLAIM_ATTEMPTS = 3
+
+
+def create_order_idempotent(db: Session, user: User, data: dict, idem: idempotency.Idem) -> tuple[Order, bool]:
+    """Claim-first creation (docs/idempotency-design.md section 5). Returns (order, created).
+
+    The unique key row is inserted BEFORE any other side effect (customer, items, audit), so a loser
+    has written nothing and a failing winner rolls its claim back with the request transaction (the
+    key is not burned). Must run under READ COMMITTED (see app/db.py)."""
+    for _ in range(CLAIM_ATTEMPTS):
+        # (1) fast path: an optimisation (replays skip the shop lock), NOT the correctness mechanism.
+        existing = idempotency.find(db, user.shop_id, idem.key)
+        if existing is not None:
+            return idempotency.replay_or_conflict(existing, idem), False
+
+        # Existing shop-row lock + per-shop numbering. A loser takes no number: its claim inserts nothing.
+        number = _next_number(db, user.shop_id)
+        # (2) the atomic claim: key + fingerprint + order row in ONE statement, conflict = empty result.
+        order_id = idempotency.claim(db, shop_id=user.shop_id, number=number, created_by=user.id, idem=idem)
+        if order_id is not None:
+            order = db.get(Order, order_id)
+            _fill_claimed(db, user, order, data)
+            audit.record(
+                db, user, "order", order.id, "create",
+                {"number": order.number, "total": str(order.total), "external_ref": idem.key},
+            )
+            return order, True
+        # LOST: a committed row exists. The next iteration's SELECT is a new READ COMMITTED
+        # snapshot and sees the winner's committed order and items.
+    raise IdempotencyRetry()
+
+
+def _fill_claimed(db: Session, user: User, order: Order, data: dict) -> None:
+    _validate_staff(db, user.shop_id, data.get("florist_id"), "Florist")
+    _validate_staff(db, user.shop_id, data.get("courier_id"), "Courier")
+    customer = resolve_customer(db, user.shop_id, data.get("customer_id"), data.get("customer_name"), data.get("customer_phone"))
+    for name, value in _order_fields(data, customer).items():
+        setattr(order, name, value)
+    order.items = _build_items(db, user.shop_id, data["items"])
+    recalc_total(order)
+    db.flush()
 
 
 def update_order(db: Session, user: User, order: Order, data: dict) -> Order:

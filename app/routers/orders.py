@@ -2,7 +2,7 @@ import csv
 import io
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
 from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.orm import Session, selectinload
@@ -12,7 +12,7 @@ from app.deps import FRONT_DESK, MANAGEMENT, current_user, require_roles
 from app.models import Customer, Order, OrderStatus, Payment, Role, Shop, User
 from app.pagination import PageParams, paginate
 from app.schemas import OrderCreate, OrderOut, OrderRow, OrderUpdate, Page, PaymentIn, PaymentOut, StatusIn
-from app.services import finance
+from app.services import finance, idempotency
 from app.services import orders as svc
 
 router = APIRouter(prefix="/orders", tags=["orders"])
@@ -102,8 +102,24 @@ def export_orders(
 
 
 @router.post("", response_model=OrderOut, status_code=201)
-def create_order(body: OrderCreate, user: User = Depends(require_roles(*FRONT_DESK)), db: Session = Depends(get_db)):
-    order = svc.create_order(db, user, body.model_dump())
+def create_order(
+    body: OrderCreate,
+    response: Response,
+    idempotency_key: str | None = Header(None, alias=idempotency.HEADER),
+    user: User = Depends(require_roles(*FRONT_DESK)),
+    db: Session = Depends(get_db),
+):
+    """201 new order. With an `Idempotency-Key` header: 200 + `Idempotent-Replay: true` for a retry of
+    the same request, 409 `idempotency_conflict` for the same key with a different payload,
+    422 `invalid_idempotency_key` for a malformed key. Without the header: legacy behaviour."""
+    idem = idempotency.parse(idempotency_key, body)
+    if idem is None:
+        order = svc.create_order(db, user, body.model_dump())
+    else:
+        order, created = svc.create_order_idempotent(db, user, body.model_dump(), idem)
+        if not created:
+            response.status_code = 200
+            response.headers["Idempotent-Replay"] = "true"
     db.refresh(order)
     return order
 
