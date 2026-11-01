@@ -43,5 +43,20 @@ The check is one app-wide dependency (`enforce_key_scope`, registered on `FastAP
 .venv/bin/python -m scripts.create_bot_key --revoke fos_AbCd1234
 ```
 
+## Idempotent order creation
+`POST /api/v1/orders` accepts an optional `Idempotency-Key` header, so a client can retry safely after a timeout or a lost response (the bot's retries, a double click, the same Telegram update delivered twice).
+
+- **Key:** `Idempotency-Key: tg:{chat_id}:{message_id}` (e.g. `tg:-1001234567890:4567`; chat ids may be negative). Strict format, no leading zeros or whitespace. It must come from the message, never from the attempt: a retry reuses the same key. Stored in `orders.external_ref`, unique per shop (`uq_order_shop_external_ref`, partial index), together with a `v1:` SHA-256 fingerprint of the whole request (`orders.request_fingerprint`; item order, decimal scale and surrounding whitespace do not matter; see `app/services/idempotency.py`). Header only, there is no body field.
+- **Codes:**
+  - `201` new order.
+  - `200` + `Idempotent-Replay: true`: same key and same request; the stored order is returned as it is now (any status, including cancelled/completed). Nothing is written, no audit row, no order number consumed.
+  - `409` `{"code": "idempotency_conflict", "meta": {"order_id", "number"}}`: same key, different request; nothing is created.
+  - `422` `{"code": "invalid_idempotency_key"}`: malformed or empty key.
+  - `409` `idempotency_retry`: only if the winning row vanished three times in a row (practically impossible).
+  - No header: unchanged legacy behaviour (web panel), no dedupe, columns stay NULL.
+- **How it is atomic:** one `INSERT ... ON CONFLICT (shop_id, external_ref) WHERE external_ref IS NOT NULL DO NOTHING RETURNING id` claims the key before anything else is written; the winner fills customer, items, totals and the audit row in the same transaction, the loser reads the winner's committed row and compares fingerprints (never an exception or a 500). A failed request rolls its claim back, so the key is not consumed and a corrected retry works. This relies on the default READ COMMITTED isolation (a test guards it).
+- **Defaults chosen** (open owner questions; each is a one-line change): an edited Telegram message (same key, different cart) is a 409, never an update; cancelling an order does not free its key; the key is header-only with code `idempotency_conflict`; keys of scope `read` still cannot `POST /orders` (403 `Read-only key`, the narrow `orders` scope is not built); orders created this way have no payments.
+- Migration `0004` adds the columns, a CHECK that both are NULL or both set, and the index (no backfill; the downgrade drops stored keys). The non-concurrent index/CHECK take a short write lock on `orders`.
+
 ## Not done yet
 Delivery module, analytics beyond the dashboard, settings, Poster integration, AI assistant, password reset, login rate-limiting, backups, deployment config.
