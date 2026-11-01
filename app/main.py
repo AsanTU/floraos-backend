@@ -25,7 +25,7 @@ for r in (auth, staff, customers, inventory, orders, finance, dashboard):
 
 @app.exception_handler(DomainError)
 async def domain_error(_: Request, exc: DomainError):
-    return JSONResponse(status_code=exc.status_code, content={"detail": exc.message})
+    return JSONResponse(status_code=exc.status_code, content=exc.body())
 
 
 @app.exception_handler(Exception)
