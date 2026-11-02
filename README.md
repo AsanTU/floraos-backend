@@ -13,7 +13,7 @@ cp .env.example .env            # set SECRET_KEY (openssl rand -hex 32) and DATA
 .venv/bin/uvicorn app.main:app --port 8000
 .venv/bin/python -m pytest                # uses floraos_panel_test
 ```
-API docs: http://127.0.0.1:8000/docs
+API docs: http://127.0.0.1:8000/docs (hidden when `DOCS_ENABLED=false`)
 
 ## The core chain
 Order → stock → payment/expense → profit → dashboard, from one source of truth (`app/services/finance.py`).
@@ -82,5 +82,13 @@ The password comes from `FLORAOS_OWNER_PASSWORD` or a hidden prompt (asked twice
 **Login rate limit.** Failed logins (wrong password, unknown email, inactive user) are counted per normalised email and per client IP: by default 5 failures per 15 minutes (`LOGIN_MAX_FAILURES_PER_EMAIL`, `LOGIN_MAX_FAILURES_PER_IP`, `LOGIN_WINDOW_SECONDS`). Beyond that `POST /auth/login` answers `429` with `Retry-After` (seconds) without checking the password, so a correct password does not reveal itself while blocked. A successful login clears the email's counter; the IP counter only expires with time (so one valid account cannot be used to reset it). Wrong-email and wrong-password answers stay identical (`401 Invalid email or password`).
 Limits of this implementation (`app/ratelimit.py`): the counters live in the memory of one process, so they are lost on restart and not shared between workers or hosts (N workers allow about N times the limit); it is a brake on guessing, not a complete defence. `X-Forwarded-For` is ignored unless `TRUST_FORWARDED_FOR=true`; enable that only behind exactly one reverse proxy you control (the last header entry is used). Without it, behind a proxy all clients share the proxy's address, so the per-IP counter would lock everyone together. For several workers use a proxy-level limit or a shared store.
 
+## Deploying on Render
+`render.yaml` is a Render Blueprint (web service + PostgreSQL). The full step-by-step guide (env var table, first deploy, creating the pilot shop, frontend, CORS, bot key, smoke test, backups, rollback) is `docs/render-deploy-guide.md` in the FloraOS workspace, and `ops/smoke_deployed.py` is the production smoke test. Backend specifics:
+- `DATABASE_URL` may be `postgres://...` or `postgresql://...` (what hosts hand out): it is rewritten to `postgresql+psycopg2://` in `app/config.py`, and Alembic uses the same setting. An explicit driver is left alone.
+- `CORS_ORIGINS`: comma-separated exact frontend origins, e.g. `https://panel.example.com` (no path; a trailing slash is stripped). The default is the dev origin only; `*` logs a startup warning.
+- `GET /health` is constant (liveness); `GET /health/ready` also runs `SELECT 1` and answers `503 {"status":"unavailable","database":"error"}` when the database does not answer. Point the platform health check at `/health/ready`.
+- `DOCS_ENABLED=false` removes `/docs`, `/redoc` and `/openapi.json` (404). Default `true` for dev. Production: `false`.
+- Production also needs `REGISTRATION_ENABLED=false`, a 32+ character `SECRET_KEY`, and a single instance with one uvicorn worker (the login limiter is in-process).
+
 ## Not done yet
-Delivery module, analytics beyond the dashboard, settings, Poster integration, AI assistant, password reset, a shared (multi-worker) login rate limit, backups, deployment config.
+Delivery module, analytics beyond the dashboard, settings, Poster integration, AI assistant, password reset, a shared (multi-worker) login rate limit, scheduled backups.

@@ -1,0 +1,68 @@
+# Render Blueprint for the FloraOS panel API (web service + PostgreSQL).
+# Step-by-step guide: docs/render-deploy-guide.md in the FloraOS workspace
+# (/Users/asan/FloraOS/docs/render-deploy-guide.md).
+#
+# Verification status of the field names used below (checked 2026-11-02):
+#   VERIFIED against Render's docs (render.com/docs/blueprint-spec, /yaml-spec, /deploys, /web-services,
+#   /python-version): services[].type/name/runtime/buildCommand/startCommand/healthCheckPath/envVars
+#   (key, value, sync, generateValue), databases[].name/databaseName/user/postgresMajorVersion/plan,
+#   `sync: false` (value asked only at initial Blueprint creation), $PORT, the .python-version file.
+#   VERIFIED only through Render's own example repo (render-examples/django render.yaml), not the
+#   spec page: `fromDatabase: {name, property: connectionString}`.
+#   UNVERIFIED: that the connectionString value starts with postgres:// or postgresql:// (the app accepts
+#   both and rewrites them, see app/config.py), `region`, and every plan id. Plan ids and prices are NOT
+#   written here: choose them in the dashboard (or uncomment `plan:` once you have checked the plan list).
+#
+# Single-instance assumption: keep ONE instance. The failed-login limiter (app/ratelimit.py) lives in
+# process memory, and the start command below runs migrations on every start; both are only safe/
+# correct with a single instance and a single uvicorn worker (no --workers, no autoscaling).
+
+databases:
+  - name: floraos-panel-db
+    databaseName: floraos_panel
+    user: floraos_panel
+    # plan: <check in the dashboard; UNVERIFIED which plans keep backups: see the guide, section 9>
+    # postgresMajorVersion: "16"   # optional; keep the same major as the pg_dump/pg_restore you use (ops/backup_panel_db.sh)
+    # region: <same region as the web service>   # UNVERIFIED value names; must match for the private-network URL
+
+services:
+  - type: web
+    name: floraos-panel-api
+    runtime: python
+    # region: <same region as the database>
+    # plan: <check in the dashboard>
+    # branch: main                 # defaults to the Blueprint's branch
+    # autoDeployTrigger: commit    # the field replacing the deprecated `autoDeploy` (per the spec page); use `off` to deploy by hand
+    buildCommand: pip install -r requirements.txt
+    # Migrations run in the start command, then the server starts. Trade-off versus `preDeployCommand`:
+    #   + start command: simple, works on any plan, and the container that serves traffic is the one that
+    #     migrated. - a failed migration fails the start (the health check never passes, so Render keeps the
+    #     previous instance serving, per /docs/deploys) but it retries on every restart; concurrent starts of two
+    #     instances could race on `alembic upgrade head`.
+    #   + preDeployCommand (`preDeployCommand: alembic upgrade head`, documented on /docs/deploys: runs after the
+    #     build and before the new version is deployed, on a separate instance): a failed migration blocks the
+    #     deploy cleanly and restarts do not re-run it. - UNVERIFIED whether it is available on every plan
+    #     (check in the dashboard), and migrations must then be backward compatible with the still-running old code.
+    # With one instance either is fine; this file uses the start command, like the bot's railway.json.
+    startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health/ready   # also checks the database; use /health for a check that never touches it
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: floraos-panel-db
+          property: connectionString
+      - key: SECRET_KEY
+        sync: false                  # generate with `openssl rand -hex 32`; min 32 chars. Never commit.
+      - key: CORS_ORIGINS
+        sync: false                  # EXACT frontend origin, e.g. https://floraos-panel.onrender.com (no path, no trailing slash, never *)
+      - key: REGISTRATION_ENABLED
+        value: "false"
+      - key: DOCS_ENABLED
+        value: "false"
+      - key: ACCESS_TOKEN_EXPIRE_MINUTES
+        value: "720"
+      # Failed-login limiter. TRUST_FORWARDED_FOR stays false until you have verified what Render's proxy
+      # sends in X-Forwarded-For (UNVERIFIED, not in Render's docs pages read). While false, every client
+      # shares the proxy's address for the per-IP counter: see README "Login rate limit" and the guide.
+      - key: TRUST_FORWARDED_FOR
+        value: "false"
