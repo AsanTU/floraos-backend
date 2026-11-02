@@ -11,6 +11,7 @@ from sqlalchemy import text
 
 from app.db import engine
 from app.main import app
+from app.ratelimit import set_login_limiter
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -22,6 +23,7 @@ def _schema():
 
 @pytest.fixture(autouse=True)
 def _clean():
+    set_login_limiter(None)  # failed-login counters are process-global: fresh for every test
     with engine.begin() as c:
         c.execute(text("TRUNCATE shops, users, customers, products, stock_movements, orders, order_items, payments, expenses, audit_log RESTART IDENTITY CASCADE"))
     yield

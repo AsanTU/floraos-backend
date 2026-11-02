@@ -16,6 +16,14 @@ class Settings(BaseSettings):
     # `python -m scripts.create_shop`.
     registration_enabled: bool = True
 
+    # Failed-login throttling (in-process, see app/ratelimit.py for the limits of that).
+    login_max_failures_per_email: int = 5
+    login_max_failures_per_ip: int = 5
+    login_window_seconds: int = 900
+    # Only enable behind exactly one reverse proxy that sets X-Forwarded-For; otherwise any client
+    # can spoof the header and dodge (or aim) the per-IP limit.
+    trust_forwarded_for: bool = False
+
     @property
     def cors_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

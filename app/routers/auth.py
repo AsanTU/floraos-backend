@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -6,6 +6,7 @@ from app.config import get_settings
 from app.db import get_db
 from app.deps import current_user
 from app.models import User
+from app.ratelimit import client_ip, get_login_limiter
 from app.schemas import LoginIn, MeOut, RegisterIn, TokenOut
 from app.security import create_token, hash_password, verify_password
 from app.services import accounts
@@ -33,11 +34,21 @@ def register(body: RegisterIn, db: Session = Depends(get_db)):
 
 
 @router.post("/login", response_model=TokenOut)
-def login(body: LoginIn, db: Session = Depends(get_db)):
-    user = db.scalar(select(User).where(User.email == body.email.lower()))
+def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
+    email, ip, limiter = body.email.lower(), client_ip(request), get_login_limiter()
+    wait = limiter.retry_after(email, ip)
+    if wait:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "Too many failed login attempts. Try again later.",
+            headers={"Retry-After": str(wait)},
+        )
+    user = db.scalar(select(User).where(User.email == email))
     ok = verify_password(body.password, user.password_hash if user else _DUMMY_HASH)
     if not user or not ok or not user.is_active:
+        limiter.record_failure(email, ip)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password")
+    limiter.record_success(email)
     return TokenOut(access_token=create_token(user.id), user=MeOut.model_validate(user))
 
 
