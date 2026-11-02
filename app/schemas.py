@@ -66,6 +66,13 @@ class UserOut(ORM):
     is_active: bool
 
 
+class StaffDirectoryEntry(ORM):
+    """Deliberately minimal: what an order assignee pick-list needs, nothing else."""
+    id: int
+    full_name: str
+    role: Role
+
+
 class MeOut(UserOut):
     shop: ShopOut
 

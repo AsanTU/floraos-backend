@@ -66,7 +66,7 @@ What a deployment must do before a real shop uses it (migration `0005` is requir
 **Roles and cost data.** Only owner and manager receive cost and staff data:
 - `GET /staff` is owner/manager only (403 for florist and courier).
 - For florist and courier, `cost_price` (products), `unit_cost` (stock movements and order items) are returned as `null` (the keys stay, so clients keep parsing). Product and order CSV exports, expenses, finance, dashboard and audit were already management-only.
-- Side effect for the web UI: a florist's stock page shows "0" in the cost columns (it formats `null` as 0), and the florist order form can no longer load the florist/courier pick-lists (they come from `/staff`). A small `id`/name staff directory for the front desk would fix the latter; it is not built.
+- `GET /api/v1/staff/directory` (owner, manager, florist; courier gets 403) returns only `[{id, full_name, role}]` for the active florists and couriers of the caller's shop: the order-form assignee pick-lists, without email, commission or flags. The web UI hides cost columns for florists and loads these lists from it.
 
 **Reports key (for the Telegram `/panel_report`).** Mint with `python -m scripts.create_bot_key --shop-id N --name bot` (default scope `reports`). Such a key can call only `GET /api/v1/dashboard` and `GET /api/v1/finance/summary` (matched on the route, fail closed); the bot calls only `/dashboard`. For a `reports` key the dashboard also leaves out `recent_orders` (customer names and phones) and nulls `cost_price` in `low_stock`; the bot does not read either. Migration 0005 only widens the CHECK on `api_keys.scope`, existing keys are unchanged. Downgrading 0005 revokes any `reports` keys (it never turns them into active `read` keys).
 

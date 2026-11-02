@@ -4,9 +4,9 @@ from sqlalchemy.orm import Session
 
 from app import audit
 from app.db import get_db
-from app.deps import MANAGEMENT, require_roles
+from app.deps import FRONT_DESK, MANAGEMENT, require_roles
 from app.models import Role, User
-from app.schemas import StaffCreate, StaffUpdate, UserOut
+from app.schemas import StaffCreate, StaffDirectoryEntry, StaffUpdate, UserOut
 from app.security import hash_password
 
 router = APIRouter(prefix="/staff", tags=["staff"])
@@ -15,6 +15,17 @@ router = APIRouter(prefix="/staff", tags=["staff"])
 @router.get("", response_model=list[UserOut])
 def list_staff(user: User = Depends(require_roles(*MANAGEMENT)), db: Session = Depends(get_db)):
     return db.scalars(select(User).where(User.shop_id == user.shop_id).order_by(User.full_name)).all()
+
+
+@router.get("/directory", response_model=list[StaffDirectoryEntry])
+def staff_directory(user: User = Depends(require_roles(*FRONT_DESK)), db: Session = Depends(get_db)):
+    """Pick-list for order assignment: active florists and couriers of the caller's shop, id/name/role only.
+    No email, commission or flags (those stay in the management-only GET /staff)."""
+    return db.scalars(
+        select(User)
+        .where(User.shop_id == user.shop_id, User.is_active.is_(True), User.role.in_((Role.florist, Role.courier)))
+        .order_by(User.full_name, User.id)
+    ).all()
 
 
 @router.post("", response_model=UserOut, status_code=201)
