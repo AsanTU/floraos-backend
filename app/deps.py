@@ -14,6 +14,11 @@ bearer = HTTPBearer(auto_error=False)
 MANAGEMENT = (Role.owner, Role.manager)
 FRONT_DESK = (Role.owner, Role.manager, Role.florist)
 
+def sees_costs(user: User) -> bool:
+    """Cost prices, unit costs and commission/staff data are for owner and manager only."""
+    return user.role in MANAGEMENT
+
+
 LAST_USED_THROTTLE = timedelta(minutes=1)
 
 

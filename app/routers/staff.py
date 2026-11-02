@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from app import audit
 from app.db import get_db
-from app.deps import MANAGEMENT, current_user, require_roles
+from app.deps import MANAGEMENT, require_roles
 from app.models import Role, User
 from app.schemas import StaffCreate, StaffUpdate, UserOut
 from app.security import hash_password
@@ -13,7 +13,7 @@ router = APIRouter(prefix="/staff", tags=["staff"])
 
 
 @router.get("", response_model=list[UserOut])
-def list_staff(user: User = Depends(current_user), db: Session = Depends(get_db)):
+def list_staff(user: User = Depends(require_roles(*MANAGEMENT)), db: Session = Depends(get_db)):
     return db.scalars(select(User).where(User.shop_id == user.shop_id).order_by(User.full_name)).all()
 
 

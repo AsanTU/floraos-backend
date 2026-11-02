@@ -8,7 +8,7 @@ from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.db import get_db
-from app.deps import FRONT_DESK, MANAGEMENT, current_user, require_roles
+from app.deps import FRONT_DESK, MANAGEMENT, current_user, require_roles, sees_costs
 from app.models import Customer, Order, OrderStatus, Payment, Role, Shop, User
 from app.pagination import PageParams, paginate
 from app.schemas import OrderCreate, OrderOut, OrderRow, OrderUpdate, Page, PaymentIn, PaymentOut, StatusIn
@@ -26,6 +26,15 @@ def _scoped(user: User, order: Order) -> Order:
     if user.role == Role.courier and order.courier_id != user.id:
         raise HTTPException(404, "Order not found")
     return order
+
+
+def _out(user: User, order: Order) -> OrderOut:
+    """OrderOut for this caller: item unit_cost (the cost snapshot) is for owner/manager only."""
+    out = OrderOut.model_validate(order)
+    if not sees_costs(user):
+        for item in out.items:
+            item.unit_cost = None
+    return out
 
 
 def _filtered(
@@ -121,12 +130,12 @@ def create_order(
             response.status_code = 200
             response.headers["Idempotent-Replay"] = "true"
     db.refresh(order)
-    return order
+    return _out(user, order)
 
 
 @router.get("/{order_id}", response_model=OrderOut)
 def get_order(order_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return _scoped(user, svc.get_order(db, user.shop_id, order_id))
+    return _out(user, _scoped(user, svc.get_order(db, user.shop_id, order_id)))
 
 
 @router.patch("/{order_id}", response_model=OrderOut)
@@ -134,7 +143,7 @@ def update_order(order_id: int, body: OrderUpdate, user: User = Depends(require_
     order = svc.get_order(db, user.shop_id, order_id)
     svc.update_order(db, user, order, body.model_dump(exclude_unset=True))
     db.refresh(order)
-    return order
+    return _out(user, order)
 
 
 @router.post("/{order_id}/status", response_model=OrderOut)
@@ -144,7 +153,7 @@ def set_status(order_id: int, body: StatusIn, user: User = Depends(current_user)
         raise HTTPException(403, "Couriers can only mark orders as delivering or completed")
     svc.change_status(db, user, order, body.status, body.reason)
     db.refresh(order)
-    return order
+    return _out(user, order)
 
 
 @router.post("/{order_id}/payments", response_model=PaymentOut, status_code=201)

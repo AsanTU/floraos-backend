@@ -142,7 +142,7 @@ class ProductOut(ORM):
     unit: str
     stock_qty: Decimal
     min_qty: Decimal
-    cost_price: Decimal
+    cost_price: Decimal | None  # None for non-management roles (see routers/inventory.py)
     sale_price: Decimal
     is_active: bool
     low_stock: bool = False
@@ -166,7 +166,7 @@ class MovementOut(ORM):
     type: MovementType
     qty_delta: Decimal
     qty_after: Decimal
-    unit_cost: Decimal
+    unit_cost: Decimal | None  # None for non-management roles
     order_id: int | None
     note: str | None
     user_id: int | None
@@ -232,7 +232,7 @@ class ItemOut(ORM):
     name: str
     qty: Decimal
     unit_price: Decimal
-    unit_cost: Decimal
+    unit_cost: Decimal | None  # None for non-management roles
     line_total: Decimal
 
 
