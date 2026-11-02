@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.db import get_db
 from app.deps import current_user
 from app.models import User
@@ -16,7 +17,13 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 _DUMMY_HASH = hash_password("not-a-real-password")
 
 
-@router.post("/register", response_model=TokenOut, status_code=201)
+def require_registration_open() -> None:
+    # A dependency (not a check in the body) so a closed switch answers 403 even for an invalid payload.
+    if not get_settings().registration_enabled:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Registration is disabled. Contact the administrator to get an account.")
+
+
+@router.post("/register", response_model=TokenOut, status_code=201, dependencies=[Depends(require_registration_open)])
 def register(body: RegisterIn, db: Session = Depends(get_db)):
     try:
         _, user = accounts.create_shop_with_owner(db, body)
