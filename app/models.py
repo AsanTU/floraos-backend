@@ -100,8 +100,9 @@ class ApiKey(Base):
     name: Mapped[str] = mapped_column(String(100))
     key_hash: Mapped[str] = mapped_column(String(64), unique=True)
     key_prefix: Mapped[str] = mapped_column(String(16))
-    # "read" = safe methods only; "write" = full manager access. DB default is "write" only so
-    # keys that existed before scopes keep working; the mint script defaults to "read".
+    # "read" = safe methods only; "write" = full manager access; "reports" = only GET /dashboard and
+    # GET /finance/summary (see deps.REPORTS_ALLOWED). DB default is "write" only so keys that
+    # existed before scopes keep working; the mint script defaults to "reports".
     scope: Mapped[str] = mapped_column(String(10), server_default="write")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -1,10 +1,12 @@
 """Mint or revoke a per-shop bot service key.
 
-  python -m scripts.create_bot_key --shop-id 1 --name bot [--scope read|write]
+  python -m scripts.create_bot_key --shop-id 1 --name bot [--scope reports|read|write]
   python -m scripts.create_bot_key --set-scope fos_AbCd1234 read
   python -m scripts.create_bot_key --revoke fos_AbCd1234
 
-Default scope is `read` (GET/HEAD/OPTIONS only; least privilege). Use --scope write explicitly.
+Default scope is `reports` (least privilege: only GET /dashboard and GET /finance/summary, which is
+all the Telegram /panel_report needs). `read` = every GET; `write` = full manager access: pass
+--scope explicitly for those.
 The plaintext key is printed once and never stored (only its sha256).
 """
 import argparse
@@ -18,7 +20,7 @@ from app.db import SessionLocal
 from app.models import ApiKey, Role, Shop, User
 from app.security import API_KEY_PREFIX, new_api_key
 
-SCOPES = ("read", "write")
+SCOPES = ("read", "write", "reports")
 PREFIX_LEN = len(API_KEY_PREFIX) + 8
 
 
@@ -34,9 +36,7 @@ def get_or_create_service_user(db: Session, shop_id: int) -> User:
 
 
 # NOTE: the function default stays "write" for backward compatibility with existing callers/tests;
-# the CLI (main) defaults to "read" and always passes the scope explicitly.
-# NOTE: the function default stays "write" for backward compatibility with existing callers/tests;
-# the CLI (main) defaults to "read" and always passes the scope explicitly.
+# the CLI (main) defaults to "reports" and always passes the scope explicitly.
 def create_key(db: Session, shop_id: int, name: str, scope: str = "write") -> tuple[str, ApiKey]:
     if scope not in SCOPES:
         raise ValueError(f"Invalid scope {scope!r}")
@@ -71,11 +71,11 @@ def main() -> int:
     ap.add_argument("--shop-id", type=int)
     ap.add_argument("--name", default="bot")
     ap.add_argument("--revoke", metavar="PREFIX", help="revoke the key(s) with this exact prefix (as printed on creation)")
-    ap.add_argument("--scope", choices=SCOPES, default="read", help="scope of the new key (default: read)")
+    ap.add_argument("--scope", choices=SCOPES, default="reports", help="scope of the new key (default: reports)")
     ap.add_argument("--set-scope", nargs=2, metavar=("PREFIX", "SCOPE"), help="change the scope of an existing active key")
     args = ap.parse_args()
     if args.set_scope and args.set_scope[1] not in SCOPES:
-        ap.error("--set-scope SCOPE must be read or write")
+        ap.error("--set-scope SCOPE must be one of: " + ", ".join(SCOPES))
     if not args.revoke and not args.set_scope and args.shop_id is None:
         ap.error("--shop-id is required (or use --revoke / --set-scope)")
     with SessionLocal() as db:

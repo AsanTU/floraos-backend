@@ -1,12 +1,12 @@
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic_core import to_jsonable_python
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.db import get_db
-from app.deps import MANAGEMENT, require_roles
+from app.deps import MANAGEMENT, is_reports_key, require_roles
 from app.models import AuditLog, Order, OrderStatus, Product, Shop, User
 from app.schemas import AuditOut, OrderRow, Page, ProductOut
 from app.pagination import PageParams, paginate
@@ -17,7 +17,7 @@ manager = require_roles(*MANAGEMENT)
 
 
 @router.get("/dashboard")
-def dashboard(user: User = Depends(manager), db: Session = Depends(get_db)):
+def dashboard(request: Request, user: User = Depends(manager), db: Session = Depends(get_db)):
     shop = db.get(Shop, user.shop_id)
     today = finance.today(shop.timezone)
     low = db.scalars(
@@ -36,14 +36,21 @@ def dashboard(user: User = Depends(manager), db: Session = Depends(get_db)):
     by_status = dict(
         db.execute(select(Order.status, func.count()).where(Order.shop_id == shop.id).group_by(Order.status)).all()
     )
+    # A `reports` key (the bot) gets the figures only: no customer names/phones, no cost prices.
+    reports_only = is_reports_key(request)
     return to_jsonable_python({
         "currency": shop.currency,
         "today": finance.summary(db, shop, today, today),
         "month": finance.summary(db, shop, today.replace(day=1), today),
         "revenue_last_14_days": finance.revenue_by_day(db, shop, today - timedelta(days=13), today),
         "orders_by_status": {s.value: by_status.get(s, 0) for s in OrderStatus},
-        "recent_orders": [OrderRow.model_validate(o) for o in recent],
-        "low_stock": [ProductOut.model_validate(p).model_copy(update={"low_stock": True}) for p in low],
+        "recent_orders": [] if reports_only else [OrderRow.model_validate(o) for o in recent],
+        "low_stock": [
+            ProductOut.model_validate(p).model_copy(
+                update={"low_stock": True, **({"cost_price": None} if reports_only else {})}
+            )
+            for p in low
+        ],
     })
 
 

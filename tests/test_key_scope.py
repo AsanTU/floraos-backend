@@ -143,18 +143,18 @@ def test_every_route_is_covered_by_guard():
     assert any(d.dependency is enforce_key_scope for d in app.router.dependencies)
 
 
-def test_cli_default_scope_is_read(client, owner, capsys, monkeypatch):
+def test_cli_default_scope_is_reports(client, owner, capsys, monkeypatch):  # was ..._is_read: default is now least-privilege `reports`
     from scripts import create_bot_key as cli
 
     monkeypatch.setattr(sys, "argv", ["create_bot_key", "--shop-id", "1"])
     assert cli.main() == 0
-    assert "scope read" in capsys.readouterr().out
+    assert "scope reports" in capsys.readouterr().out
     with SessionLocal() as db:
-        assert db.scalars(select(ApiKey.scope)).all() == ["read"]
+        assert db.scalars(select(ApiKey.scope)).all() == ["reports"]
     monkeypatch.setattr(sys, "argv", ["create_bot_key", "--shop-id", "1", "--scope", "write"])
     assert cli.main() == 0 and "scope write" in capsys.readouterr().out
 
 
 def test_cli_help():
     out = subprocess.run([sys.executable, "-m", "scripts.create_bot_key", "--help"], capture_output=True, text=True).stdout
-    assert "--scope" in out and "--set-scope" in out and "default: read" in out
+    assert "--scope" in out and "--set-scope" in out and "default: reports" in out

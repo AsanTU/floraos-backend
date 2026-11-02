@@ -38,6 +38,10 @@ def _user_from_api_key(token: str, db: Session) -> User | None:
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
+# Routes a `reports` key may call: (method, route path template as registered). Matched on the
+# matched route object, not on the raw URL, so path tricks cannot widen it. Everything else is 403.
+REPORTS_ALLOWED = frozenset({("GET", "/api/v1/dashboard"), ("GET", "/api/v1/finance/summary")})
+
 
 def _request_api_key_token(creds, x_api_key) -> str | None:
     return x_api_key or (creds.credentials if creds and is_api_key(creds.credentials) else None)
@@ -50,16 +54,36 @@ def enforce_key_scope(
     db: Session = Depends(get_db),
 ) -> None:
     """App-wide dependency (registered on FastAPI(...) in main.py, so it covers every route,
-    including public ones like /auth/register and any router added later): a valid `read`-scoped
-    service key may only use safe methods. Unknown/revoked keys fall through to current_user's 401."""
-    if request.method in SAFE_METHODS:
-        return
+    including public ones like /auth/register and any router added later), for service keys:
+      write   -> no restriction here;
+      read    -> safe methods only (else 403 "Read-only key");
+      reports -> only the routes in REPORTS_ALLOWED (else 403 "Key scope does not allow this endpoint");
+      anything else -> fail closed.
+    Unknown/revoked keys fall through to current_user's 401. JWT callers are not affected."""
     token = _request_api_key_token(creds, x_api_key)
     if token is None or not is_api_key(token):
         return
     scope = db.scalar(select(ApiKey.scope).where(ApiKey.key_hash == hash_api_key(token), ApiKey.revoked_at.is_(None)))
-    if scope is not None and scope != "write":  # fail closed on anything but "write"
+    if scope is None or scope == "write":
+        return
+    request.state.key_scope = scope
+    if scope == "read":
+        if request.method not in SAFE_METHODS:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Read-only key")
+        return
+    if scope == "reports":
+        route = request.scope.get("route")
+        if (request.method, getattr(route, "path", None)) in REPORTS_ALLOWED:
+            return
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Key scope does not allow this endpoint")
+    # Unknown scope value (the CHECK constraint forbids it): never grant anything.
+    if request.method not in SAFE_METHODS:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Read-only key")
+    raise HTTPException(status.HTTP_403_FORBIDDEN, "Key scope does not allow this endpoint")
+
+
+def is_reports_key(request: Request) -> bool:
+    return getattr(request.state, "key_scope", None) == "reports"
 
 
 def current_user(
