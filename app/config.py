@@ -1,6 +1,21 @@
 from functools import lru_cache
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DRIVER_URL_PREFIX = "postgresql+psycopg2://"
+
+
+def normalize_database_url(url: str) -> str:
+    """Hosting providers (Render, Heroku, ...) hand out `postgres://` or `postgresql://` URLs; SQLAlchemy
+    needs the driver named. Only those two bare schemes are rewritten: an explicit driver
+    (`postgresql+psycopg2://`, `postgresql+asyncpg://`, ...) is left exactly as given. The URL (it
+    contains the password) is never logged or put in an error message."""
+    url = url.strip()
+    for bare in ("postgresql://", "postgres://"):
+        if url.startswith(bare):
+            return DRIVER_URL_PREFIX + url[len(bare):]
+    return url
 
 
 class Settings(BaseSettings):
@@ -9,7 +24,12 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg2://asan@localhost:5432/floraos_panel"
     secret_key: str
     access_token_expire_minutes: int = 720
+    # Comma-separated list of allowed browser origins (scheme + host [+ port], no path, no trailing
+    # slash), e.g. "https://panel.example.com". Never "*": production must name the frontend origin.
     cors_origins: str = "http://localhost:5173"
+
+    # Interactive API docs (/docs, /redoc, /openapi.json). On for dev; set DOCS_ENABLED=false in production.
+    docs_enabled: bool = True
 
     # Public self-registration (POST /auth/register). Default on so dev, tests and the demo keep
     # working; production should set REGISTRATION_ENABLED=false and provision owners with
@@ -24,9 +44,15 @@ class Settings(BaseSettings):
     # can spoof the header and dodge (or aim) the per-IP limit.
     trust_forwarded_for: bool = False
 
+    @field_validator("database_url")
+    @classmethod
+    def _normalize_database_url(cls, v: str) -> str:
+        return normalize_database_url(v)
+
     @property
     def cors_list(self) -> list[str]:
-        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+        # A trailing slash is a classic mistake ("https://x.com/" never matches the browser's Origin).
+        return [o.strip().rstrip("/") for o in self.cors_origins.split(",") if o.strip()]
 
 
 MIN_SECRET_KEY_LENGTH = 32

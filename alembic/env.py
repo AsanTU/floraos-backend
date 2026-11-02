@@ -21,10 +21,16 @@ if config.config_file_name is not None:
 import os
 
 from app import models  # noqa: F401  (register tables)
-from app.config import get_settings
+from app.config import get_settings, normalize_database_url
 from app.db import Base
 
-config.set_main_option("sqlalchemy.url", os.environ.get("DATABASE_URL") or get_settings().database_url)
+# DATABASE_URL is read at run time (migration tests point it at scratch databases after Settings is
+# cached) and passed through the same normaliser as Settings.database_url, so a Render-style
+# postgres:// URL works here too. The URL is never printed. `%` is doubled for configparser interpolation.
+config.set_main_option(
+    "sqlalchemy.url",
+    normalize_database_url(os.environ.get("DATABASE_URL") or get_settings().database_url).replace("%", "%%"),
+)
 target_metadata = Base.metadata
 
 # other values from the config, defined by the needs of env.py,
