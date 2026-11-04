@@ -69,13 +69,14 @@ def test_products_and_movements_have_no_cost_for_front_roles(client, shop, role)
 
 
 def test_florist_write_responses_have_no_cost(client, shop):
+    # Changed by the cost-permissions decision: a florist can no longer record an arrival (owner/manager only),
+    # so the write response that still reaches her is the write-off one.
     h, pid = shop["florist"], shop["product"]["id"]
-    arr = client.post(f"{API}/products/{pid}/arrival", headers=h, json={"qty": "1", "unit_cost": "50"})
-    assert arr.status_code == 200 and arr.json()["cost_price"] is None  # the arrival still happened
     wo = client.post(f"{API}/products/{pid}/writeoff", headers=h, json={"qty": "1", "reason": "wilted"})
     assert wo.status_code == 200 and wo.json()["cost_price"] is None
-    # owner sees the updated moving-average cost, so the arrival really changed it
-    assert client.get(f"{API}/products", headers=shop["owner"]).json()["items"][0]["cost_price"] != "0.00"
+    # owner/manager arrival response still carries the moving-average cost
+    arr = client.post(f"{API}/products/{pid}/arrival", headers=shop["manager"], json={"qty": "1", "unit_cost": "50"})
+    assert arr.status_code == 200 and arr.json()["cost_price"] not in (None, "0.00")
 
 
 def test_order_item_cost_hidden_from_front_roles_on_every_order_endpoint(client, shop):

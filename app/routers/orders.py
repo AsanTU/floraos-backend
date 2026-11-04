@@ -28,6 +28,12 @@ def _scoped(user: User, order: Order) -> Order:
     return order
 
 
+def _forbid_cost_input(user: User, items) -> None:
+    """Item `unit_cost` is financial data (it feeds COGS): only owner/manager may supply it."""
+    if not sees_costs(user) and any(i.unit_cost is not None for i in items or ()):
+        raise HTTPException(403, "Insufficient permissions to set item costs")
+
+
 def _out(user: User, order: Order) -> OrderOut:
     """OrderOut for this caller: item unit_cost (the cost snapshot) is for owner/manager only."""
     out = OrderOut.model_validate(order)
@@ -121,6 +127,7 @@ def create_order(
     """201 new order. With an `Idempotency-Key` header: 200 + `Idempotent-Replay: true` for a retry of
     the same request, 409 `idempotency_conflict` for the same key with a different payload,
     422 `invalid_idempotency_key` for a malformed key. Without the header: legacy behaviour."""
+    _forbid_cost_input(user, body.items)
     idem = idempotency.parse(idempotency_key, body)
     if idem is None:
         order = svc.create_order(db, user, body.model_dump())
@@ -140,6 +147,7 @@ def get_order(order_id: int, user: User = Depends(current_user), db: Session = D
 
 @router.patch("/{order_id}", response_model=OrderOut)
 def update_order(order_id: int, body: OrderUpdate, user: User = Depends(require_roles(*FRONT_DESK)), db: Session = Depends(get_db)):
+    _forbid_cost_input(user, body.items)
     order = svc.get_order(db, user.shop_id, order_id)
     svc.update_order(db, user, order, body.model_dump(exclude_unset=True))
     db.refresh(order)

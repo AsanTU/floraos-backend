@@ -94,7 +94,8 @@ def update_product(
 
 
 @router.post("/products/{product_id}/arrival", response_model=ProductOut)
-def arrival(product_id: int, body: ArrivalIn, user: User = Depends(require_roles(*FRONT_DESK)), db: Session = Depends(get_db)):
+def arrival(product_id: int, body: ArrivalIn, user: User = Depends(require_roles(*MANAGEMENT)), db: Session = Depends(get_db)):
+    # Owner/manager only: an arrival carries the purchase price and moves the product's average cost.
     p = inventory.lock_products(db, user.shop_id, [_get(db, user, product_id).id])[product_id]
     inventory.receive_stock(db, p, body.qty, body.unit_cost, body.note, user)
     audit.record(db, user, "product", p.id, "arrival", {"qty": str(body.qty), "unit_cost": str(body.unit_cost)})
