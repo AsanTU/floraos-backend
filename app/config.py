@@ -18,8 +18,24 @@ def normalize_database_url(url: str) -> str:
     return url
 
 
+# Values that ship in the documentation / .env.example and so are publicly known. A SECRET_KEY that
+# contains one of these markers, or equals one of these keys (case-insensitive), is a placeholder.
+PLACEHOLDER_SECRET_MARKERS = ("change-me", "generate-with")
+PLACEHOLDER_SECRET_KEYS = frozenset({
+    "change-me",
+    "change-me-generate-with-openssl-rand-hex-32",  # the previous .env.example value
+})
+
+
+def is_placeholder_secret(value: str) -> bool:
+    low = value.strip().lower()
+    return low in PLACEHOLDER_SECRET_KEYS or any(m in low for m in PLACEHOLDER_SECRET_MARKERS)
+
+
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # hide_input_in_errors: a validation error (e.g. SECRET_KEY missing) must not echo the input values,
+    # which include DATABASE_URL (it carries the password).
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     database_url: str = "postgresql+psycopg2://asan@localhost:5432/floraos_panel"
     secret_key: str

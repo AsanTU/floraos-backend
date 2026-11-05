@@ -44,7 +44,12 @@ services:
     #     deploy cleanly and restarts do not re-run it. - UNVERIFIED whether it is available on every plan
     #     (check in the dashboard), and migrations must then be backward compatible with the still-running old code.
     # With one instance either is fine; this file uses the start command, like the bot's railway.json.
-    startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    # --no-proxy-headers: uvicorn must NOT rewrite the client address from X-Forwarded-For itself. Without the
+    # flag uvicorn trusts that header from 127.0.0.1 (its default FORWARDED_ALLOW_IPS) whatever TRUST_FORWARDED_FOR
+    # says, so a spoofed header could dodge the per-IP login limit; with it the app alone decides
+    # (TRUST_FORWARDED_FOR, default false). Consequence: behind Render's proxy all clients share one address
+    # for the per-IP limit (the per-email limit still works); see the guide.
+    startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT --no-proxy-headers
     healthCheckPath: /health/ready   # also checks the database; use /health for a check that never touches it
     envVars:
       - key: DATABASE_URL

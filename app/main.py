@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.config import MIN_SECRET_KEY_LENGTH, Settings, get_settings
+from app.config import MIN_SECRET_KEY_LENGTH, Settings, get_settings, is_placeholder_secret
 from app.db import get_db
 from app.deps import enforce_key_scope
 from app.routers import auth, customers, dashboard, finance, inventory, orders, staff
@@ -31,6 +31,12 @@ def startup_warnings(s: Settings) -> None:
     if len(s.secret_key) < MIN_SECRET_KEY_LENGTH:
         logger.warning(
             "SECRET_KEY is shorter than %d characters: generate one with `openssl rand -hex 32`.", MIN_SECRET_KEY_LENGTH
+        )
+    if is_placeholder_secret(s.secret_key):
+        # never log the key itself
+        logger.warning(
+            "SECRET_KEY looks like a placeholder from the documentation (.env.example): anyone can forge login "
+            "tokens with it. Generate a real one with `openssl rand -hex 32`."
         )
 
 
